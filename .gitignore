@@ -1,0 +1,5 @@
+core/out/
+core/.cache/
+core/build/
+**/__pycache__/
+*.bak

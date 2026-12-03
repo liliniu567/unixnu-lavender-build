@@ -1,0 +1,75 @@
+name: xnu-kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      jobs:
+        description: 'parallel jobs'
+        default: '3'
+        required: false
+
+jobs:
+  kernel:
+    runs-on: macos-14
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host info
+        run: |
+          sw_vers
+          xcodebuild -version
+          python3 -V
+          sysctl -n hw.ncpu
+          df -h /
+
+      - name: Install host tools
+        run: |
+          brew install unifdef dtc || brew install unifdef || true
+          which unifdef dtc || true
+
+      - name: Defconfig
+        working-directory: core
+        run: python3 unixnu defconfig lavender_defconfig -D ../device
+
+      - name: Fetch feeds
+        working-directory: core
+        run: python3 unixnu fetch
+
+      - name: Fetch IPSW members
+        working-directory: core
+        run: python3 unixnu ipsw fetch
+
+      - name: Build kernel (native, no prelink)
+        working-directory: core
+        run: |
+          mkdir -p ../artifacts
+          python3 unixnu build kernel --skip-prelink -j ${{ inputs.jobs }}
+          cp out/lavender/kernel/kernel.macho ../artifacts/kernel-native.macho
+          cp out/lavender/kernel/kernel.macho.json ../artifacts/kernel-native.macho.json || true
+          ls -la ../artifacts
+
+      - name: Build kernel (prelinked)
+        working-directory: core
+        continue-on-error: true
+        run: |
+          python3 unixnu build kernel -j ${{ inputs.jobs }}
+          cp out/lavender/kernel/kernel.macho ../artifacts/kernel-prelinked.macho
+          cp out/lavender/kernel/kernel.macho.json ../artifacts/kernel-prelinked.macho.json || true
+          ls -la ../artifacts
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p artifacts/logs
+          cp core/out/lavender/logs/*.log artifacts/logs/ 2>/dev/null || true
+          du -sh artifacts/* 2>/dev/null || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-out
+          path: artifacts
+          if-no-files-found: warn
+          retention-days: 14
